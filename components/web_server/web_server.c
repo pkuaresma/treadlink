@@ -539,6 +539,7 @@ static esp_err_t handler_simulate(httpd_req_t *req)
     ftms_treadmill_data_t ftms = {0};
     if (cJSON_IsNumber(speed_item)) {
         ftms.speed_001kmh = (uint16_t)(speed_item->valuedouble * 100.0);
+        ftms.has_speed = true;
     }
     if (cJSON_IsNumber(incline_item)) {
         ftms.incline_01pct = (int16_t)(incline_item->valuedouble * 10.0);

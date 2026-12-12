@@ -9,6 +9,7 @@ typedef struct {
     uint16_t speed_001kmh;       // Speed in 0.01 km/h (or mph if misconfigured)
     int16_t  incline_01pct;      // Incline in 0.1% (signed)
     uint32_t total_distance_m;   // Total distance in meters
+    bool     has_speed;
     bool     has_incline;
     bool     has_distance;
 } ftms_treadmill_data_t;
