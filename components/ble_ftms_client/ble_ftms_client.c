@@ -86,7 +86,7 @@ static void set_state(ftms_state_t new_state)
 // Parse FTMS Treadmill Data characteristic (0x2ACD)
 static void parse_treadmill_data(const uint8_t *data, uint16_t len)
 {
-    if (len < 4) return;
+    if (len < 2) return;
 
     ftms_treadmill_data_t td = {0};
     uint16_t offset = 0;
@@ -94,9 +94,13 @@ static void parse_treadmill_data(const uint8_t *data, uint16_t len)
     uint16_t flags = data[offset] | (data[offset + 1] << 8);
     offset += 2;
 
-    // Instantaneous Speed is ALWAYS present (0.01 km/h)
-    td.speed_001kmh = data[offset] | (data[offset + 1] << 8);
-    offset += 2;
+    // Flag bit 0 means instantaneous speed is omitted from this packet.
+    if (!(flags & (1 << 0))) {
+        if (offset + 2 > len) return;
+        td.speed_001kmh = data[offset] | (data[offset + 1] << 8);
+        td.has_speed = true;
+        offset += 2;
+    }
 
     // Average Speed (bit 1)
     if (flags & (1 << 1)) {
@@ -120,9 +124,9 @@ static void parse_treadmill_data(const uint8_t *data, uint16_t len)
         offset += 4;
     }
 
-    ESP_LOGI(TAG, "FTMS flags=0x%04X raw_speed=%u distance=%lu has_distance=%d",
-             flags, td.speed_001kmh, (unsigned long)td.total_distance_m,
-             td.has_distance);
+    ESP_LOGI(TAG, "FTMS flags=0x%04X raw_speed=%u has_speed=%d distance=%lu has_distance=%d",
+             flags, td.speed_001kmh, td.has_speed,
+             (unsigned long)td.total_distance_m, td.has_distance);
 
     if (s_data_cb) {
         s_data_cb(&td);

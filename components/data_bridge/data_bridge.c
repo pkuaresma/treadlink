@@ -101,11 +101,14 @@ rsc_data_t data_bridge_convert(const ftms_treadmill_data_t *ftms)
     update_distance_speed_estimate(ftms, now_us);
 
     // Convert speed — apply mph correction if needed
-    float speed_kmh = ftms->speed_001kmh / 100.0f;
-    if (s_speed_is_mph) {
-        speed_kmh *= MPH_TO_KMH;
+    float speed_kmh = s_display_speed_kmh;
+    if (ftms->has_speed) {
+        speed_kmh = ftms->speed_001kmh / 100.0f;
+        if (s_speed_is_mph) {
+            speed_kmh *= MPH_TO_KMH;
+        }
     }
-    if (speed_kmh <= 0.1f && ftms->has_distance &&
+    if (ftms->has_speed && speed_kmh <= 0.1f && ftms->has_distance &&
         s_distance_speed_kmh > 0.0f) {
         speed_kmh = s_distance_speed_kmh;
         if (!s_distance_speed_fallback_logged) {
