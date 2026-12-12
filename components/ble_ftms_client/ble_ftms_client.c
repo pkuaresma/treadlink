@@ -120,6 +120,10 @@ static void parse_treadmill_data(const uint8_t *data, uint16_t len)
         offset += 4;
     }
 
+    ESP_LOGI(TAG, "FTMS flags=0x%04X raw_speed=%u distance=%lu has_distance=%d",
+             flags, td.speed_001kmh, (unsigned long)td.total_distance_m,
+             td.has_distance);
+
     if (s_data_cb) {
         s_data_cb(&td);
     }
