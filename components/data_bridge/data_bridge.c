@@ -12,11 +12,60 @@ static bool s_speed_is_mph = false;
 static uint32_t s_fallback_distance_dm;
 static int64_t s_last_update_us;
 
+// Estimate speed from the treadmill odometer when FTMS reports zero speed.
+static bool s_has_distance_sample;
+static uint32_t s_speed_window_distance_m;
+static int64_t s_speed_window_start_us;
+static float s_distance_speed_kmh;
+static bool s_distance_speed_fallback_logged;
+
 // Last converted speed for UI
 static float s_display_speed_kmh;
 
 #define RUNNING_THRESHOLD_KMH 6.0f
 #define MPH_TO_KMH 1.60934f
+#define SPEED_ESTIMATE_WINDOW_US 2000000
+#define SPEED_ESTIMATE_STALE_US 10000000
+
+static void update_distance_speed_estimate(const ftms_treadmill_data_t *ftms,
+                                           int64_t now_us)
+{
+    if (!ftms->has_distance) {
+        return;
+    }
+
+    if (!s_has_distance_sample ||
+        ftms->total_distance_m < s_speed_window_distance_m) {
+        s_has_distance_sample = true;
+        s_speed_window_distance_m = ftms->total_distance_m;
+        s_speed_window_start_us = now_us;
+        s_distance_speed_kmh = 0.0f;
+        return;
+    }
+
+    int64_t elapsed_us = now_us - s_speed_window_start_us;
+    if (elapsed_us <= 0) {
+        return;
+    }
+
+    uint32_t delta_m = ftms->total_distance_m - s_speed_window_distance_m;
+    if (delta_m > 0 && elapsed_us >= SPEED_ESTIMATE_WINDOW_US) {
+        if (elapsed_us <= SPEED_ESTIMATE_STALE_US) {
+            float measured_kmh = delta_m * 3600000.0f / (float)elapsed_us;
+            s_distance_speed_kmh = s_distance_speed_kmh > 0.0f
+                ? (s_distance_speed_kmh + measured_kmh) * 0.5f
+                : measured_kmh;
+        } else {
+            // Do not average a stop/start interval into the new speed.
+            s_distance_speed_kmh = 0.0f;
+        }
+        s_speed_window_distance_m = ftms->total_distance_m;
+        s_speed_window_start_us = now_us;
+    } else if (delta_m == 0 && elapsed_us >= SPEED_ESTIMATE_STALE_US) {
+        s_distance_speed_kmh = 0.0f;
+        s_speed_window_start_us = now_us;
+    }
+}
 
 void data_bridge_init(const treadlink_config_t *config)
 {
@@ -25,6 +74,11 @@ void data_bridge_init(const treadlink_config_t *config)
     s_speed_is_mph = config->speed_is_mph;
     s_fallback_distance_dm = 0;
     s_last_update_us = 0;
+    s_has_distance_sample = false;
+    s_speed_window_distance_m = 0;
+    s_speed_window_start_us = 0;
+    s_distance_speed_kmh = 0.0f;
+    s_distance_speed_fallback_logged = false;
     s_display_speed_kmh = 0.0f;
     ESP_LOGI(TAG, "Data bridge: factor=%.2f offset=%.1f mph=%d",
              s_cadence_factor, s_cadence_offset, s_speed_is_mph);
@@ -43,10 +97,21 @@ rsc_data_t data_bridge_convert(const ftms_treadmill_data_t *ftms)
 {
     rsc_data_t rsc = {0};
 
+    int64_t now_us = esp_timer_get_time();
+    update_distance_speed_estimate(ftms, now_us);
+
     // Convert speed — apply mph correction if needed
     float speed_kmh = ftms->speed_001kmh / 100.0f;
     if (s_speed_is_mph) {
         speed_kmh *= MPH_TO_KMH;
+    }
+    if (speed_kmh <= 0.1f && ftms->has_distance &&
+        s_distance_speed_kmh > 0.0f) {
+        speed_kmh = s_distance_speed_kmh;
+        if (!s_distance_speed_fallback_logged) {
+            ESP_LOGW(TAG, "FTMS speed is zero; estimating speed from distance");
+            s_distance_speed_fallback_logged = true;
+        }
     }
     s_display_speed_kmh = speed_kmh;
 
@@ -77,9 +142,9 @@ rsc_data_t data_bridge_convert(const ftms_treadmill_data_t *ftms)
         rsc.total_distance_dm = ftms->total_distance_m * 10;
         // Keep fallback in sync so handoff is smooth
         s_fallback_distance_dm = rsc.total_distance_dm;
+        s_last_update_us = 0;
     } else {
         // Integrate speed over time
-        int64_t now_us = esp_timer_get_time();
         if (speed_mps > 0.01f) {
             if (s_last_update_us > 0) {
                 float dt_s = (now_us - s_last_update_us) / 1000000.0f;
